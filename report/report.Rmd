@@ -1,0 +1,41 @@
+---
+title: "Porungo cheese metagenomics"
+author: "Aaron Walsh"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Preliminary analysis
+
+## Methods
+
+Reads were trimmed and quality filtered using [fastp](https://academic.oup.com/bioinformatics/article/34/17/i884/5093234) (v1.0.1). Species-level profiling was performed using [MetaPhlAn](https://www.nature.com/articles/s41587-023-01688-w) (v4.2.2). Diversity analysis was performed using the R packages [ape](https://cran.r-project.org/web/packages/ape/index.html) (v5.8.1) and [vegan](https://cran.r-project.org/web/packages/vegan/index.html) (v2.7.2).
+
+## Results
+
+All milk samples &ge;99% unclassified reads, which suggests that the microbial load of these samples was too low for accurate detection of species.
+
+The cheese and whey samples were dominated by five species: *L. delbrueckii*, *L. helveticus*, *L. lactis*, *S. infantarius*, and *S. thermophilus* (Figure 1A).
+Alpha diversity was higher in cheese samples (Figure 1B). However, alpha diversity was positively correlated between cheese and whey samples (&rho;=0.9) (Figure 1C).
+
+PCoA showed that samples clustered by producer rather than sample type (Figure 1D). Consistent with this, Bray-Curtis distances between cheese and whey samples from the same producer were closer than those between cheese and whey samples from different producers (Figure 1E). PERMANOVA indicated that differences between producers accounted for 83% of variance in the data (p=0.001).
+
+```{r figure_1, echo=FALSE, fig.cap="Figure 1."}
+knitr::include_graphics("figures/composition.png")
+```
+
+Figure 2 below is a heatmap showing all species detected in cheese and whey samples at >1%.
+
+```{r figure_2, echo=FALSE, fig.cap="Figure 2."}
+knitr::include_graphics("figures/heatmap.png")
+```
+
+The microbial composition of cheese and whey samples were highly similar. Strong positive correlations were observed for 3/5 dominant species: *L. delbrueckii* (&rho;=0.81); *L. lactis* (&rho;=0.9); and *S. infantarius* (&rho;=0.88) (Figure 3).
+
+```{r figure_3, echo=FALSE, fig.cap="Figure 3."}
+knitr::include_graphics("figures/correlation.png")
+```
