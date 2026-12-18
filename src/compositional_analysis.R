@@ -2,6 +2,7 @@ source("src/analysis_common.R")
 library(vegan)
 library(ape)
 library(patchwork)
+library(permute)
 
 set.seed(20251218)
 inputs <- read_inputs()
@@ -74,7 +75,6 @@ compute_stats <- function(x, label) {
 
 original_stats <- compute_stats(original, "original_including_unclassified")
 stats <- compute_stats(classified, "classified_only")
-write_table(rbind(original_stats$summary, stats$summary), "statistical_comparison")
 write_table(stats$matching, "producer_matching_permutations")
 write_table(cbind(meta, shannon = unname(stats$shannon)), "shannon_individual")
 shannon_df <- cbind(meta, shannon = unname(stats$shannon))
@@ -88,9 +88,18 @@ shannon_pairs <- data.frame(producer = pairs$producers,
 write_table(shannon_pairs, "shannon_pairs")
 permanova <- as.data.frame(stats$model)
 permanova$term <- rownames(permanova)
-permanova$p_interpretable <- permanova$term == "group"
-permanova["producer", "Pr(>F)"] <- NA_real_
+set.seed(20251218)
+producer_model <- vegan::adonis2(stats$distance ~ producer + group, data = meta, by = "margin",
+                                 permutations = how(blocks = factor(meta$group), nperm = 9999))
+# Group uses within-producer swaps; producer uses within-group permutations.
+# The producer model's group p-value is not interpretable because group is fixed within blocks.
+permanova["producer", "Pr(>F)"] <- producer_model["producer", "Pr(>F)"]
+permanova$p_interpretable <- permanova$term %in% c("producer", "group")
+original_stats$summary$producer_p_blocks <- NA_real_
+stats$summary$producer_p_blocks <- permanova["producer", "Pr(>F)"]
+write_table(rbind(original_stats$summary, stats$summary), "statistical_comparison")
 write_table(permanova, "permanova_marginal")
+set.seed(20251218)
 
 ordination <- ape::pcoa(stats$distance)
 coords <- data.frame(sample_id = rownames(ordination$vectors), ordination$vectors[, 1:2], row.names = NULL) %>%
@@ -114,33 +123,6 @@ dist_plot <- distances %>% mutate(type = case_when(
   group1 == "Cheese" & group2 == "Cheese" ~ "Cheese-Cheese\ndifferent producers",
   group1 == "Whey" & group2 == "Whey" ~ "Whey-Whey\ndifferent producers",
   TRUE ~ NA_character_)) %>% filter(!is.na(type))
-
-dominant <- colnames(classified)[colSums(classified > 1) > 0.1 * nrow(classified)]
-heat_species <- colnames(classified)[colSums(classified > 0.01) > 0.25 * nrow(classified)]
-if (!length(dominant) || !length(heat_species)) stop("No species meet plotting thresholds.")
-# Replace zeros by a small fixed percentage-point value before closure and CLR.
-clr_transform <- function(x, replacement) {
-  x[x == 0] <- replacement
-  logs <- log(x)
-  logs - rowMeans(logs)
-}
-replacements <- c(0.001, 0.01, 0.1)
-correlations <- do.call(rbind, lapply(replacements, function(replacement) {
-  clr <- clr_transform(classified, replacement)
-  do.call(rbind, lapply(dominant, function(sp) {
-    q <- clr[pairs$cheese, sp]; w <- clr[pairs$whey, sp]
-    ct <- spearman_exact(q, w)
-    data.frame(species = sp, replacement_percent = replacement, rho = unname(ct["rho"]),
-               p_nominal = unname(ct["p"]), n_pairs = 6)
-  }))
-}))
-write_table(correlations, "species_correlations_sensitivity")
-clr <- clr_transform(classified, 0.01)
-write_table(cbind(sample_id = rownames(clr), as.data.frame(clr, check.names = FALSE)), "clr_profiles")
-clr_long <- long_matrix(clr, "clr") %>% left_join(meta, by = "sample_id")
-clr_pairs <- clr_long %>% filter(species %in% dominant) %>%
-  select(producer, group, species, clr) %>% pivot_wider(names_from = group, values_from = clr)
-write_table(clr_pairs, "species_clr_pairs")
 
 top_bar <- colnames(original)[colnames(original) != "Unclassified" &
                                colSums(original > 1) > .1 * nrow(original)]
@@ -168,8 +150,9 @@ p_pcoa <- ggplot(coords, aes(Axis.1, Axis.2)) + geom_point(aes(fill = producer, 
   labs(x = sprintf("PCoA1 (%.2f%%)", 100 * ordination$values$Relative_eig[1]),
        y = sprintf("PCoA2 (%.2f%%)", 100 * ordination$values$Relative_eig[2]),
        fill = "Producer", shape = "Source",
-       subtitle = sprintf("Producer R2 = %.3f; source R2 = %.3f, paired p = %.4f",
-                          stats$summary$producer_R2, stats$summary$group_R2, stats$summary$group_p_within_producer)) +
+       subtitle = sprintf("Producer R2 = %.3f, p = %.4f; source R2 = %.3f, p = %.4f",
+                          stats$summary$producer_R2, stats$summary$producer_p_blocks,
+                          stats$summary$group_R2, stats$summary$group_p_within_producer)) +
   theme_classic(base_size = 12)
 p_dists <- ggplot(dist_plot, aes(type, distance)) + geom_boxplot(outlier.shape = NA) +
   geom_jitter(width = .2, color = "steelblue", alpha = .5) +
@@ -178,23 +161,4 @@ p_dists <- ggplot(dist_plot, aes(type, distance)) + geom_boxplot(outlier.shape =
 save_plot("composition", p_bar / (p_alpha | p_alpha_cor) / (p_pcoa | p_dists) +
             plot_annotation(tag_levels = "A"), 14, 15)
 
-ann <- correlations %>% filter(replacement_percent == .01) %>%
-  mutate(label = sprintf("rho = %.2f", rho))
-p_cor <- ggplot(clr_pairs, aes(Cheese, Whey)) + geom_point(shape = 21, size = 2.5, fill = "darkred") +
-  geom_text(data = ann, aes(x = -Inf, y = Inf, label = label), inherit.aes = FALSE, hjust = -.1, vjust = 1.2) +
-  facet_wrap(~species, scales = "free", labeller = labeller(species = species_label)) +
-  labs(x = "CLR in cheese", y = "CLR in whey", subtitle = "Exploratory Spearman correlations; six producer pairs") +
-  theme_bw(base_size = 12) + theme(panel.grid = element_blank())
-save_plot("correlation", p_cor, 10, 7.5)
-
-annotation <- data.frame(Producer = meta$producer, Source = meta$group, row.names = meta$sample_id)
-hm <- t(clr[, heat_species, drop = FALSE])
-rownames(hm) <- species_label(rownames(hm))
-png(file.path(out_dir, "figures", "heatmap.png"), width = 2400, height = 1500, res = 300)
-pheatmap::pheatmap(hm, show_colnames = FALSE, annotation_col = annotation,
-                   annotation_colors = list(Producer = producer_colors, Source = source_colors),
-                   color = colorspace::diverge_hcl(100, palette = "Blue-Red3"),
-                   clustering_distance_rows = "euclidean", clustering_distance_cols = "euclidean",
-                   clustering_method = "complete")
-dev.off()
 capture.output(sessionInfo(), file = file.path(out_dir, "sessionInfo.txt"))

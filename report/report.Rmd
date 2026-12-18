@@ -25,30 +25,14 @@ The producer-matched, two-sided Wilcoxon test gave V = `r r$wilcoxon_V`, p = `r 
 
 ## Community composition
 
-Bray-Curtis PCoA and marginal PERMANOVA used classified profiles. Producer R² was `r round(r$producer_R2, 3)` and sample-type R² was `r round(r$group_R2, 3)`; the sample-type p-value from all 64 within-producer arrangements was `r signif(r$group_p_within_producer, 4)`. Producer p-values from this restricted model are not interpretable. A separate exact matching test, fixing cheese and reassigning whey among producers, found a sum of squared matched distances of `r round(r$producer_matching_sum_squares, 4)`; `r signif(r$producer_matching_p, 4)` of 720 assignments had a value no larger than observed. This is a matching test, not the PERMANOVA producer p-value.
+Bray-Curtis PCoA and marginal PERMANOVA used classified profiles. Producer R² was `r round(r$producer_R2, 3)` (p = `r signif(r$producer_p_blocks, 4)` from 9,999 permutations restricted within sample type); sample-type R² was `r round(r$group_R2, 3)` (p = `r signif(r$group_p_within_producer, 4)` from all 64 within-producer arrangements). The two p-values come from different permutation schemes; neither term's p-value is interpreted under the other's blocking scheme. The producer test assumes exchangeability within sample type and does not preserve the producer pairs during permutation.
+
+As a supplementary check, a separate exact matching test fixing cheese and reassigning whey among producers found a sum of squared matched distances of `r round(r$producer_matching_sum_squares, 4)`; `r signif(r$producer_matching_p, 4)` of 720 assignments had a value no larger than observed. This supports producer-associated matching, consistent with the producer PERMANOVA, but tests a different null hypothesis.
 
 Pairwise distance distributions are descriptive, not independent observations. A spatial-median dispersion diagnostic is exploratory: Bray-Curtis produced negative squared distances in the principal-coordinate representation, which vegan set to zero. Its ordinary ANOVA ignores pairing and is not confirmatory; six pairs give limited diagnostic power.
 
 ```{r, fig.cap="Figure 1. Original relative abundances and revised ecological analysis: (A) species composition with unclassified reads; (B) matched Shannon indices; (C) matched Shannon correlation; (D) Bray-Curtis PCoA; (E) descriptive within- and between-producer distances.", out.width="100%"}
 knitr::include_graphics("revised/figures/composition.png")
-```
-
-## CLR heatmap and species correlations
-
-For CLR, zeros were replaced by 0.01 percentage points before taking logs and subtracting the per-sample mean log across all retained classified species. This fixed small value enables logarithms but is not a detection limit. The heatmap selects species exceeding 0.01% in more than 25% of the 12 samples and clusters both axes using Euclidean distance and complete linkage. Producer and source annotations are retained.
-
-```{r, fig.cap="Figure 2. CLR-transformed classified species heatmap.", out.width="100%"}
-knitr::include_graphics("revised/figures/heatmap.png")
-```
-
-Dominant species exceeded 1% in more than 10% of retained samples. Producer-matched Spearman correlations are exploratory, with two-sided exact permutation p-values and no multiple-testing correction. Results depend on zero replacement; alternatives of 0.001 and 0.1 percentage points are shown below.
-
-```{r}
-knitr::kable(tab("species_correlations_sensitivity"), digits = 3)
-```
-
-```{r, fig.cap="Figure 3. Matched CLR values for dominant species; no regression lines are fitted.", out.width="100%"}
-knitr::include_graphics("revised/figures/correlation.png")
 ```
 
 ## Species of potential food-safety relevance
@@ -60,12 +44,12 @@ knitr::kable(tab("food_safety_positive_detections"), digits = 4,
              caption = "Positive detections and original estimated relative abundances (%).")
 ```
 
-```{r, fig.cap="Figure 4. Number of cheese and whey samples in which each species was detected.", out.width="100%"}
+```{r, fig.cap="Figure 2. Number of cheese and whey samples in which each species was detected.", out.width="100%"}
 knitr::include_graphics("revised/figures/all_detected_species.png")
 ```
 
-```{r, fig.cap="Figure 5. Detection of listed taxa across all 12 retained samples.", out.width="100%"}
+```{r, fig.cap="Figure 3. Detection of listed taxa across all 12 retained samples. Numbers are original estimated relative abundances (%) rounded to two decimal places; a detected value may round to 0.00.", out.width="100%"}
 knitr::include_graphics("revised/figures/pathogenic_species.png")
 ```
 
-See `ANALYSIS_REVISION_REPORT.md` for the audit, software provenance, reproducibility instructions, interpretation, and limitations; complete machine-readable results and session information are in `report/revised/`.
+See `docs/analysis_revision_log.md` for the audit and limitations; complete machine-readable results and session information are in `report/revised/`.

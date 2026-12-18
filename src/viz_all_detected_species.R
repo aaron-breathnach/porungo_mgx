@@ -27,17 +27,21 @@ detections <- positive %>% filter(species %in% detected_species) %>%
 write_table(detections, "food_safety_positive_detections")
 if (!length(detected_species)) stop("No screened species detected; a detection heatmap cannot be drawn.")
 tiles <- long %>% filter(species %in% detected_species) %>%
-  mutate(sample_id = factor(sample_id, levels = meta$sample_id),
+  mutate(sample_label = factor(paste(producer, group), levels = paste(meta$producer, meta$group)),
          detection = factor(ifelse(abundance > 0, "Detected", "Not detected"),
                             levels = c("Detected", "Not detected")))
 stopifnot(nrow(tiles) == nrow(meta) * length(detected_species),
-          length(unique(tiles$sample_id)) == 12)
-plot_tiles <- ggplot(tiles, aes(sample_id, species, fill = detection)) + geom_tile(color = "white") +
+          length(unique(tiles$sample_label)) == 12)
+plot_tiles <- ggplot(tiles, aes(sample_label, species, fill = detection)) + geom_tile(color = "white") +
+  geom_text(data = filter(tiles, abundance > 0), aes(label = sprintf("%.2f", abundance)),
+            color = "white", size = 3) +
   scale_x_discrete(drop = FALSE, expand = expansion(mult = c(0, 0))) +
   scale_y_discrete(position = "right", labels = species_label, expand = expansion(mult = c(0, 0))) +
   scale_fill_manual(values = c("Detected" = "#C93312", "Not detected" = "#899DA4")) +
-  theme_minimal(base_size = 12) + theme(legend.position = "left", panel.grid = element_blank()) +
-  labs(x = "Sample ID", y = "Species", fill = "", subtitle = "Taxonomic DNA detection; not evidence of viability or risk") +
+  theme_minimal(base_size = 12) + theme(legend.position = "left", panel.grid = element_blank(),
+                                       axis.text.y = element_text(face = "italic"),
+                                       axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(x = NULL, y = "Species", fill = "", subtitle = "Taxonomic DNA detection; not evidence of viability or risk") +
   coord_equal()
 save_plot("pathogenic_species", plot_tiles, 9, 5)
 capture.output(sessionInfo(), file = file.path(out_dir, "sessionInfo_detection.txt"))

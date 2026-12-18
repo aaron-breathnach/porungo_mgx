@@ -40,6 +40,13 @@ permuted_f <- apply(swaps, 1, function(bits) {
 independent_p <- mean(permuted_f >= observed_f - 1e-10)
 stopifnot(abs(independent_p - revised$group_p_within_producer) < 1e-12,
           abs(ss_group / trace(gower) - revised$group_R2) < 1e-12)
+permanova <- read_result("permanova_marginal")
+producer_p <- permanova$`Pr(>F)`[permanova$term == "producer"]
+group_p <- permanova$`Pr(>F)`[permanova$term == "group"]
+stopifnot(length(producer_p) == 1, !is.na(producer_p), producer_p >= 0, producer_p <= 1,
+          producer_p == revised$producer_p_blocks,
+          length(group_p) == 1, !is.na(group_p), abs(group_p - independent_p) < 1e-12,
+          all(permanova$p_interpretable[permanova$term %in% c("producer", "group")]))
 matching <- read_result("producer_matching_permutations")
 observed <- sum(vapply(producers, function(p) {
   rows <- which(meta$producer == p)
@@ -62,9 +69,6 @@ stopifnot(nrow(matching) == 720,
 shannon <- read_result("shannon_individual")
 stopifnot(identical(shannon$sample_id, meta$sample_id),
           max(abs(shannon$shannon - diversity(x))) < 1e-12)
-clr <- read_result("clr_profiles")
-stopifnot(identical(clr$sample_id, meta$sample_id),
-          max(abs(rowSums(as.matrix(clr[, -1])))) < 1e-10)
 detections <- read_result("food_safety_positive_detections")
 pos <- which(inputs$original12[, colnames(inputs$original12) != "Unclassified", drop = FALSE] > 0, arr.ind = TRUE)
 species <- inputs$original12[, colnames(inputs$original12) != "Unclassified", drop = FALSE]
@@ -78,6 +82,6 @@ stopifnot(setequal(key(detections), key(expected)), nrow(detections) == nrow(exp
           max(abs(detections$estimated_relative_abundance_percent -
                     expected$abundance[match(key(detections), key(expected))])) < 1e-12)
 figures <- file.path(out_dir, "figures",
-                     paste0(c("composition", "correlation", "heatmap", "all_detected_species", "pathogenic_species"), ".png"))
+                     paste0(c("composition", "all_detected_species", "pathogenic_species"), ".png"))
 stopifnot(all(file.exists(figures)), all(file.info(figures)$size > 10000))
-cat("Validation passed: alignment, totals, exhaustive group test, matching, CLR, detections, and five figures.\n")
+cat("Validation passed: alignment, totals, producer p-value, exhaustive group test, matching, detections, and three figures.\n")
