@@ -1,0 +1,6 @@
+Analysis of Variance Table
+
+Response: Distances
+          Df  Sum Sq  Mean Sq F value Pr(>F)
+Groups     1 0.02642 0.026423  0.4221 0.5306
+Residuals 10 0.62607 0.062607               

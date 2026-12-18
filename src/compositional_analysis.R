@@ -1,440 +1,200 @@
-library(tidyverse)
+source("src/analysis_common.R")
+library(vegan)
+library(ape)
+library(patchwork)
 
-get_pal <- function(x) {
-  
-  pals <- list()
-  
-  pals[["source"]] <- c("#FBA72A", "#5785C1")
-  names(pals[["source"]]) <- c("Cheese", "Whey")
-  
-  pals[["producer"]] <- RColorBrewer::brewer.pal(6, "Dark2")
-  names(pals[["producer"]]) <- paste0("P", c(1:6))
-  
-  return(pals[[x]])
-  
+set.seed(20251218)
+inputs <- read_inputs()
+meta <- inputs$meta
+original <- inputs$original12
+classified <- inputs$classified
+write_table(data.frame(sample_id = rownames(inputs$original), total = inputs$totals,
+                       unclassified = inputs$original[, "Unclassified"]), "input_abundance_checks")
+write_table(cbind(sample_id = rownames(original), as.data.frame(original, check.names = FALSE)),
+            "original_species_profiles")
+write_table(cbind(sample_id = rownames(classified), as.data.frame(classified, check.names = FALSE)),
+            "classified_species_profiles")
+
+pair_indices <- function(meta) {
+  producers <- sort(unique(meta$producer))
+  cheese <- match(producers, meta$producer[meta$group == "Cheese"])
+  whey <- match(producers, meta$producer[meta$group == "Whey"])
+  list(producers = producers, cheese = which(meta$group == "Cheese")[cheese],
+       whey = which(meta$group == "Whey")[whey])
+}
+pairs <- pair_indices(meta)
+stopifnot(!anyNA(unlist(pairs)))
+
+# All 2^6 label swaps, with identity excluded because adonis2 adds it back.
+swaps <- as.matrix(expand.grid(rep(list(0:1), 6)))
+perms <- t(apply(swaps, 1, function(bits) {
+  idx <- seq_len(nrow(meta))
+  for (i in which(bits == 1)) idx[c(pairs$cheese[i], pairs$whey[i])] <- idx[c(pairs$whey[i], pairs$cheese[i])]
+  idx
+}))
+perms <- perms[rowSums(swaps) != 0, , drop = FALSE]
+stopifnot(nrow(perms) == 63, all(apply(perms, 1, function(x) all(meta$producer[x] == meta$producer))))
+
+all_permutations <- function(x) {
+  if (length(x) == 1) return(matrix(x, nrow = 1))
+  do.call(rbind, lapply(seq_along(x), function(i) cbind(x[i], all_permutations(x[-i]))))
+}
+assignments <- all_permutations(seq_len(6))
+stopifnot(nrow(assignments) == 720, !anyDuplicated(as.data.frame(assignments)))
+
+spearman_exact <- function(x, y) {
+  if (sd(x) == 0 || sd(y) == 0) return(c(rho = NA_real_, p = NA_real_))
+  rho <- cor(x, y, method = "spearman")
+  permuted <- apply(assignments, 1, function(a) cor(x, y[a], method = "spearman"))
+  c(rho = rho, p = mean(abs(permuted) >= abs(rho) - 1e-12))
 }
 
-tidy_species_name <- function(x) {
-  if (grepl("s__", x)) {
-    strings <- x %>%
-      str_replace("s__", "") %>%
-      str_split("_") %>%
-      unlist()
-    part_1 <- str_sub(strings[1], 1, 1)
-    part_2 <- strings[2]
-    species_name <- sprintf("*%s. %s*", part_1, part_2)
-  } else {
-    species_name <- x
-  }
-  return(species_name)
+compute_stats <- function(x, label) {
+  shannon <- vegan::diversity(x, index = "shannon")
+  q <- shannon[pairs$cheese]; w <- shannon[pairs$whey]
+  wilcox <- wilcox.test(q, w, paired = TRUE, alternative = "two.sided", exact = TRUE)
+  spearman <- spearman_exact(q, w)
+  distance <- vegan::vegdist(x, method = "bray")
+  model <- vegan::adonis2(distance ~ producer + group, data = meta,
+                          permutations = perms, by = "margin")
+  d <- as.matrix(distance)
+  matching <- apply(assignments, 1, function(a) sum(d[cbind(pairs$cheese, pairs$whey[a])]^2))
+  observed <- sum(d[cbind(pairs$cheese, pairs$whey)]^2)
+  matching_p <- mean(matching <= observed + 1e-12)
+  summary <- data.frame(profile = label, producer_R2 = model["producer", "R2"],
+                        group_R2 = model["group", "R2"],
+                        group_p_within_producer = model["group", "Pr(>F)"],
+                        producer_matching_sum_squares = observed,
+                        producer_matching_p = matching_p, wilcoxon_V = unname(wilcox$statistic),
+                        wilcoxon_p = wilcox$p.value, shannon_spearman_rho = unname(spearman["rho"]),
+                        shannon_spearman_p = unname(spearman["p"]), cheese_higher_pairs = sum(q > w))
+  list(shannon = shannon, distance = distance, model = model, summary = summary,
+       matching = data.frame(sum_squared_distance = matching, observed = abs(matching - observed) < 1e-12))
 }
 
-get_top_spp <- function(mpa, abundance = 1, prevalence = 0.1) {
-  mpa %>%
-    pivot_longer(!sample_id, names_to = "species", values_to = "relab") %>%
-    filter(relab > abundance) %>%
-    group_by(species) %>%
-    tally() %>%
-    filter(n > prevalence * nrow(mpa)) %>%
-    pull(species)
+original_stats <- compute_stats(original, "original_including_unclassified")
+stats <- compute_stats(classified, "classified_only")
+write_table(rbind(original_stats$summary, stats$summary), "statistical_comparison")
+write_table(stats$matching, "producer_matching_permutations")
+write_table(cbind(meta, shannon = unname(stats$shannon)), "shannon_individual")
+shannon_df <- cbind(meta, shannon = unname(stats$shannon))
+shannon_summary <- shannon_df %>% group_by(group) %>%
+  summarise(n = n(), median = median(shannon), q1 = quantile(shannon, .25),
+            q3 = quantile(shannon, .75), .groups = "drop")
+write_table(shannon_summary, "shannon_summary")
+shannon_pairs <- data.frame(producer = pairs$producers,
+                            Cheese = unname(stats$shannon[pairs$cheese]),
+                            Whey = unname(stats$shannon[pairs$whey]))
+write_table(shannon_pairs, "shannon_pairs")
+permanova <- as.data.frame(stats$model)
+permanova$term <- rownames(permanova)
+permanova$p_interpretable <- permanova$term == "group"
+permanova["producer", "Pr(>F)"] <- NA_real_
+write_table(permanova, "permanova_marginal")
+
+ordination <- ape::pcoa(stats$distance)
+coords <- data.frame(sample_id = rownames(ordination$vectors), ordination$vectors[, 1:2], row.names = NULL) %>%
+  left_join(meta, by = "sample_id")
+write_table(coords, "pcoa_coordinates")
+disp <- vegan::betadisper(stats$distance, group = meta$group, type = "median")
+disp_df <- data.frame(sample_id = names(disp$distances), group = meta$group,
+                      distance_to_group_spatial_median = unname(disp$distances))
+write_table(disp_df, "dispersion_diagnostic")
+capture.output(anova(disp), file = file.path(out_dir, "tables", "dispersion_anova_exploratory.txt"))
+
+dmat <- as.matrix(stats$distance)
+ij <- which(upper.tri(dmat), arr.ind = TRUE)
+distances <- data.frame(sample1 = rownames(dmat)[ij[, 1]], sample2 = colnames(dmat)[ij[, 2]],
+                        group1 = meta$group[ij[, 1]], group2 = meta$group[ij[, 2]],
+                        producer1 = meta$producer[ij[, 1]], producer2 = meta$producer[ij[, 2]],
+                        distance = dmat[ij])
+write_table(distances, "bray_curtis_pairs")
+dist_plot <- distances %>% mutate(type = case_when(
+  producer1 == producer2 ~ "Cheese-Whey\nsame producer",
+  group1 == "Cheese" & group2 == "Cheese" ~ "Cheese-Cheese\ndifferent producers",
+  group1 == "Whey" & group2 == "Whey" ~ "Whey-Whey\ndifferent producers",
+  TRUE ~ NA_character_)) %>% filter(!is.na(type))
+
+dominant <- colnames(classified)[colSums(classified > 1) > 0.1 * nrow(classified)]
+heat_species <- colnames(classified)[colSums(classified > 0.01) > 0.25 * nrow(classified)]
+if (!length(dominant) || !length(heat_species)) stop("No species meet plotting thresholds.")
+# Replace zeros by a small fixed percentage-point value before closure and CLR.
+clr_transform <- function(x, replacement) {
+  x[x == 0] <- replacement
+  logs <- log(x)
+  logs - rowMeans(logs)
 }
+replacements <- c(0.001, 0.01, 0.1)
+correlations <- do.call(rbind, lapply(replacements, function(replacement) {
+  clr <- clr_transform(classified, replacement)
+  do.call(rbind, lapply(dominant, function(sp) {
+    q <- clr[pairs$cheese, sp]; w <- clr[pairs$whey, sp]
+    ct <- spearman_exact(q, w)
+    data.frame(species = sp, replacement_percent = replacement, rho = unname(ct["rho"]),
+               p_nominal = unname(ct["p"]), n_pairs = 6)
+  }))
+}))
+write_table(correlations, "species_correlations_sensitivity")
+clr <- clr_transform(classified, 0.01)
+write_table(cbind(sample_id = rownames(clr), as.data.frame(clr, check.names = FALSE)), "clr_profiles")
+clr_long <- long_matrix(clr, "clr") %>% left_join(meta, by = "sample_id")
+clr_pairs <- clr_long %>% filter(species %in% dominant) %>%
+  select(producer, group, species, clr) %>% pivot_wider(names_from = group, values_from = clr)
+write_table(clr_pairs, "species_clr_pairs")
 
-make_stacked_bar_chart <- function(mpa, metadata) {
-  
-  top_spp <- get_top_spp(mpa)
-  
-  dat <- mpa %>%
-    pivot_longer(!sample_id, names_to = "species", values_to = "relab") %>%
-    mutate(species = ifelse(species %in% top_spp, species, "Other")) %>%
-    group_by(sample_id, species) %>%
-    summarise(relab = sum(relab)) %>%
-    ungroup() %>%
-    inner_join(metadata, by = "sample_id") %>%
-    filter(group %in% c("Cheese", "Whey")) %>%
-    mutate(group = factor(group, levels = c("Cheese", "Whey")))
-  
-  dat$species <- dat$species %>%
-    lapply(tidy_species_name) %>%
-    unlist()
-  
-  other_unclassified <- c("Other", "Unclassified")
-  
-  tmp <- unique(dat$species)
-  spp <- tmp[!tmp %in% other_unclassified]
-  species <- c(spp, other_unclassified)
-  pal <- c(wesanderson::wes_palettes$Cavalcanti1, "lightgrey", "darkgrey")
-  names(pal) <- species
-  
-  ggplot(dat, aes(x = group, y = relab)) +
-    facet_grid(~ producer) +
-    geom_bar(
-      aes(fill = species),
-      stat = "identity",
-      position = "stack",
-      colour = "black",
-      width = 1
-    ) +
-    theme_bw(base_size = 12.5) +
-    theme(
-      axis.title = element_text(face = "bold"),
-      legend.title = element_text(face = "bold"),
-      legend.text = ggtext::element_markdown(),
-      strip.text = element_text(face = "bold")
-    ) +
-    labs(x = "Source", y = "Abundance (%)", fill = "Species") +
-    scale_x_discrete(expand = expansion(mult = c(0, 0))) +
-    scale_y_continuous(expand = expansion(mult = c(0, 0))) +
-    scale_fill_manual(values = pal, breaks = species)
-  
-}
+top_bar <- colnames(original)[colnames(original) != "Unclassified" &
+                               colSums(original > 1) > .1 * nrow(original)]
+bar <- long_matrix(original) %>% left_join(meta, by = "sample_id") %>%
+  mutate(species = ifelse(species %in% c(top_bar, "Unclassified"), species, "Other")) %>%
+  group_by(sample_id, group, producer, species) %>% summarise(abundance = sum(abundance), .groups = "drop")
+bar$species <- ifelse(bar$species %in% c("Other", "Unclassified"), bar$species, species_label(bar$species))
+bar_palette <- setNames(grDevices::hcl.colors(length(unique(bar$species)), "Dark 3"), sort(unique(bar$species)))
+bar_palette[c("Other", "Unclassified")] <- c("lightgrey", "darkgrey")
+p_bar <- ggplot(bar, aes(group, abundance, fill = species)) + geom_col(color = "black", width = 1) +
+  facet_grid(~producer) + scale_fill_manual(values = bar_palette) +
+  labs(x = "Source", y = "Abundance (%)", fill = "Species") + theme_bw(base_size = 12)
+p_alpha <- ggplot(shannon_df, aes(group, shannon)) + geom_boxplot(outlier.shape = NA) +
+  geom_line(aes(group = producer), color = "grey70", linetype = "dashed") +
+  geom_point(aes(fill = producer), shape = 21, size = 3) + scale_fill_manual(values = producer_colors) +
+  labs(x = "Source", y = "Shannon index", fill = "Producer",
+       subtitle = sprintf("Paired Wilcoxon p = %.4f", stats$summary$wilcoxon_p)) + theme_classic(base_size = 12)
+p_alpha_cor <- ggplot(shannon_pairs, aes(Cheese, Whey)) +
+  geom_point(aes(fill = producer), shape = 21, size = 3) + scale_fill_manual(values = producer_colors) +
+  labs(x = "Shannon index of cheese", y = "Shannon index of whey", fill = "Producer",
+       subtitle = sprintf("Spearman rho = %.3f", stats$summary$shannon_spearman_rho)) + theme_classic(base_size = 12)
+p_pcoa <- ggplot(coords, aes(Axis.1, Axis.2)) + geom_point(aes(fill = producer, shape = group), size = 3) +
+  scale_fill_manual(values = producer_colors) + scale_shape_manual(values = c(Cheese = 21, Whey = 23)) +
+  guides(fill = guide_legend(override.aes = list(shape = 21))) +
+  labs(x = sprintf("PCoA1 (%.2f%%)", 100 * ordination$values$Relative_eig[1]),
+       y = sprintf("PCoA2 (%.2f%%)", 100 * ordination$values$Relative_eig[2]),
+       fill = "Producer", shape = "Source",
+       subtitle = sprintf("Producer R2 = %.3f; source R2 = %.3f, paired p = %.4f",
+                          stats$summary$producer_R2, stats$summary$group_R2, stats$summary$group_p_within_producer)) +
+  theme_classic(base_size = 12)
+p_dists <- ggplot(dist_plot, aes(type, distance)) + geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = .2, color = "steelblue", alpha = .5) +
+  labs(x = "Measurement", y = "Bray-Curtis distance", subtitle = "Descriptive; distances are not independent") +
+  theme_classic(base_size = 12)
+save_plot("composition", p_bar / (p_alpha | p_alpha_cor) / (p_pcoa | p_dists) +
+            plot_annotation(tag_levels = "A"), 14, 15)
 
-make_alpha_div_plot <- function(mpa, metadata) {
-  
-  dat <- mpa %>%
-    filter(grepl("Q|S", sample_id)) %>%
-    column_to_rownames("sample_id")
-  
-  p_inp_1 <- vegan::diversity(dat) %>%
-    as.data.frame() %>%
-    rename(shannon = 1) %>%
-    rownames_to_column("sample_id") %>%
-    inner_join(metadata, by = "sample_id")
-  
-  stats <- p_inp_1 %>%
-    rstatix::wilcox_test(shannon ~ group, paired = TRUE) %>%
-    rstatix::add_xy_position()
-  
-  p1 <- ggplot(p_inp_1, aes(x = group, y = shannon)) +
-    geom_boxplot(outlier.shape = NA) +
-    geom_line(
-      aes(group = producer),
-      colour = "lightgrey",
-      linetype = "dashed"
-    ) +
-    geom_point(aes(fill = producer), pch = 21, size = 3) +
-    theme_classic(base_size = 12.5) +
-    theme(
-      axis.title = element_text(face = "bold"),
-      legend.title = element_text(face = "bold")
-    ) +
-    labs(x = "Source", y = "Shannon index", fill = "Producer") +
-    scale_fill_manual(values = get_pal("producer")) +
-    ggpubr::stat_pvalue_manual(stats, label = "p")
-  
-  p_inp_2 <- p_inp_1 %>%
-    select(group, shannon, producer) %>%
-    pivot_wider(names_from = "group", values_from = "shannon")
-  
-  ann <- p_inp_2 %>%
-    select(-1) %>%
-    rstatix::cor_test(method = "spearman") %>%
-    mutate(label = sprintf("\U03C1=%s", round(cor, 3))) %>%
-    mutate(x = -Inf, y = Inf)
-  
-  p2 <- ggplot(p_inp_2, aes(x = Cheese, y = Whey)) +
-    geom_smooth(method = "lm", colour = "darkblue") +
-    geom_point(aes(fill = producer), pch = 21, size = 3) +
-    geom_text(
-      data = ann,
-      aes(x = x, y = y, label = label),
-      hjust = -1,
-      vjust = +2
-    ) +
-    theme_classic(base_size = 12.5) +
-    theme(
-      axis.title = element_text(face = "bold"),
-      legend.title = element_text(face = "bold")
-    ) +
-    scale_fill_manual(values = get_pal("producer")) +
-    labs(
-      x = "Shannon index of cheese",
-      y = "Shannon index of whey",
-      fill = "Producer"
-    )
-  
-  patchwork::wrap_plots(p1, p2)
-  
-}
+ann <- correlations %>% filter(replacement_percent == .01) %>%
+  mutate(label = sprintf("rho = %.2f", rho))
+p_cor <- ggplot(clr_pairs, aes(Cheese, Whey)) + geom_point(shape = 21, size = 2.5, fill = "darkred") +
+  geom_text(data = ann, aes(x = -Inf, y = Inf, label = label), inherit.aes = FALSE, hjust = -.1, vjust = 1.2) +
+  facet_wrap(~species, scales = "free", labeller = labeller(species = species_label)) +
+  labs(x = "CLR in cheese", y = "CLR in whey", subtitle = "Exploratory Spearman correlations; six producer pairs") +
+  theme_bw(base_size = 12) + theme(panel.grid = element_blank())
+save_plot("correlation", p_cor, 10, 7.5)
 
-make_beta_div_plot <- function(mpa, metadata) {
-  
-  dat <- mpa %>%
-    filter(grepl("Q|S", sample_id)) %>%
-    column_to_rownames("sample_id")
-  
-  data <- metadata %>%
-    filter(grepl("Q|S", sample_id)) %>%
-    column_to_rownames("sample_id")
-  
-  veg_dis <- vegan::vegdist(dat)
-  
-  pcoa <- ape::pcoa(veg_dis)
-  
-  p_inp_1 <- pcoa$vectors[,1:2] %>%
-    as.data.frame() %>%
-    rownames_to_column("sample_id") %>%
-    inner_join(metadata, by = "sample_id")
-  
-  xlab <- paste0("PCoA1 (", round(100 * pcoa$values[[1, 2]], 2), "%)")
-  ylab <- paste0("PCoA1 (", round(100 * pcoa$values[[2, 2]], 2), "%)")
-  
-  permanova <- vegan::adonis2(
-    veg_dis ~ producer + group,
-    data = data,
-    by = "margin"
-  ) %>%
-    as.data.frame() %>%
-    rownames_to_column("covariate") %>%
-    select(1, 4, 6) %>%
-    rename(p = 3) %>%
-    drop_na() %>%
-    mutate(covariate = recode(
-      covariate,
-      "producer" = "Producer",
-      "group" = "Source"
-    )) %>%
-    mutate(label = sprintf(
-      "%s: *R*<sup>2</sup>=%s, *p*=%s",
-      covariate,
-      round(R2, 3),
-      round(p, 3)
-    ))
-  
-  label <- paste0(c("PERMANOVA:", permanova$label), collapse = "<br>")
-  
-  ann <- tibble(
-    x = min(p_inp_1$Axis.1),
-    y = max(p_inp_1$Axis.2),
-    label = label
-  )
-  
-  p1 <- ggplot(p_inp_1, aes(x = Axis.1, y = Axis.2)) +
-    geom_point(aes(fill = producer, shape = group), size = 3) +
-    ggtext::geom_richtext(
-      data = ann,
-      aes(x = x, y = y, label = label),
-      fill = NA,
-      label.color = NA,
-      label.padding = grid::unit(rep(0, 4), "pt"),
-      hjust = 0,
-      vjust = 1
-    ) +
-    labs(
-      x = xlab,
-      y = ylab,
-      fill = "Producer",
-      shape = "Source"
-    ) +
-    theme_classic(base_size = 12.5) +
-    theme(
-      axis.title = element_text(face = "bold"),
-      legend.title = element_text(face = "bold")
-    ) +
-    scale_fill_manual(values = get_pal("producer")) +
-    scale_shape_manual(values = c(21, 23)) +
-    guides(fill = "none")
-  
-  dists <- veg_dis %>%
-    as.matrix() %>%
-    as.data.frame() %>%
-    rownames_to_column("sample1") %>%
-    pivot_longer(!sample1, names_to = "sample2", values_to = "dist") %>%
-    filter(grepl("Q|S", sample1) & grepl("Q|S", sample2) & sample1 < sample2) %>%
-    inner_join(metadata[,c(1, 3)], by = c("sample1" = "sample_id")) %>%
-    inner_join(metadata[,c(1, 3)], by = c("sample2" = "sample_id"))
-  
-  lvls <- c(
-    "Cheese–Whey\n(same producer)",
-    "Cheese–Cheese\n(different producers)",
-    "Whey–Whey\n(different producers)"
-  )
-  
-  intra <- dists %>%
-    filter(producer.x == producer.y & sample1 != sample2) %>%
-    mutate(type = lvls[1]) %>%
-    select(type, dist)
-  
-  inter_cheese <- dists %>%
-    filter(producer.x != producer.y & sample1 != sample2) %>%
-    filter(grepl("Q", sample1) & grepl("Q", sample2)) %>%
-    mutate(type = lvls[2]) %>%
-    select(type, dist)
-  
-  inter_whey <- dists %>%
-    filter(producer.x != producer.y & sample1 != sample2) %>%
-    filter(grepl("S", sample1) & grepl("S", sample2)) %>%
-    mutate(type = lvls[3]) %>%
-    select(type, dist)
-  
-  p_inp_2 <- rbind(intra, inter_cheese, inter_whey) %>%
-    mutate(type = factor(type, levels = lvls))
-  
-  p2 <- ggplot(p_inp_2, aes(x = type, y = dist)) +
-    geom_boxplot(outlier.shape = NA) +
-    geom_jitter(
-      colour = "steelblue",
-      fill = "steelblue",
-      width = 0.25,
-      pch = 21,
-      alpha = 0.5,
-      show.legend = FALSE
-    ) +
-    theme_classic(base_size = 12.5) +
-    theme(axis.title = element_text(face = "bold")) +
-    labs(x = "Measurement", y = "Bray-Curtis distance")
-  
-  patchwork::wrap_plots(p1, p2)
-  
-}
-
-make_line_plots <- function(mpa, metadata) {
-  
-  top_spp <- get_top_spp(mpa)[which(grepl("s__", get_top_spp(mpa)))]
-  
-  clr <- mpa[,-1] %>%
-    compositions::clr() %>%
-    as.data.frame() %>%
-    select(all_of(top_spp)) %>%
-    mutate(sample_id = mpa$sample_id) %>%
-    pivot_longer(!sample_id, names_to = "species", values_to = "clr") %>%
-    inner_join(metadata, by = "sample_id")
-  
-  clr$species <- clr$species %>%
-    lapply(tidy_species_name) %>%
-    unlist()
-  
-  clr_q <- clr %>%
-    filter(grepl("Q", sample_id)) %>%
-    select(producer, species, clr) %>%
-    rename(Cheese = 3)
-  
-  clr_s <- clr %>%
-    filter(grepl("S", sample_id)) %>%
-    select(producer, species, clr) %>%
-    rename(Whey = 3)
-  
-  p_inp <- inner_join(clr_q, clr_s, by = c("producer", "species"))
-  
-  ann <- lapply(unique(p_inp$species), function(sp) {
-    
-    inp <- p_inp %>%
-      filter(species == sp)
-    
-    p_inp %>%
-      filter(species == sp) %>%
-      select(Cheese, Whey) %>%
-      rstatix::cor_test(method = "spearman") %>%
-      mutate(species = sp) %>%
-      select(species, cor, p) %>%
-      mutate(label = sprintf("\U03C1=%s", round(cor, 3)))
-    
-  }) %>%
-    bind_rows()
-  
-  ggplot(p_inp, aes(x = Cheese, y = Whey)) +
-    facet_wrap(~ species, scales = "free") +
-    geom_smooth(method = "lm", colour = "darkblue") +
-    geom_point(pch = 21, size = 2, fill = "darkred") +
-    geom_text(
-      data = ann,
-      aes(x = -Inf, y = Inf, label = label),
-      hjust = -0.05,
-      vjust = +1.05
-    ) +
-    labs(
-      x = "**CLR in Cheese**",
-      y = "**CLR in Whey**"
-    ) +
-    theme_bw(base_size = 12.5) +
-    theme(
-      axis.title.x = ggtext::element_markdown(),
-      axis.title.y = ggtext::element_markdown(),
-      panel.grid = element_blank(),
-      strip.text.x = ggtext::element_markdown(face = "bold")
-    )
-  
-}
-
-make_heatmap <- function(mpa, metadata) {
-  
-  spp <- get_top_spp(mpa, abundance = 0.01, prevalence = 0.25) %>%
-    lapply(function(x) if (x != "Unclassified") x) %>%
-    unlist()
-  
-  dat <- mpa %>%
-    filter(grepl("Q|S", sample_id)) %>%
-    column_to_rownames("sample_id") %>%
-    compositions::clr() %>%
-    {.[,spp]} %>%
-    t()
-  
-  ann <- metadata %>%
-    column_to_rownames("sample_id") %>%
-    rename(Source = 1, Producer = 2) %>%
-    select(2, 1)
-  
-  pal_1 <- get_pal("source")
-  pal_2 <- get_pal("producer")
-  
-  pal <- list(
-    Source = pal_1,
-    Producer = pal_2
-  )
-  
-  p <- pheatmap::pheatmap(
-    dat,
-    show_colnames = FALSE,
-    annotation_col = ann,
-    annotation_colors = pal,
-    color = colorspace::diverge_hcl(100, palette = "Blue-Red3")
-  )
-  
-  ggplotify::as.ggplot(p)
-  
-}
-
-##########
-## main ##
-##########
-
-metadata <- read_delim("data/metadata.tsv")
-
-mpa <- read_delim("data/merged_metaphlan_tables.txt", skip = 1) %>%
-  setNames(names(.) %>%
-             str_replace("Natan_", "") %>%
-             str_replace("_.*", "")) %>%
-  rename(clade_name = 1) %>%
-  filter(grepl("UNCLASSIFIED|s__", clade_name) & !grepl("t__", clade_name)) %>%
-  mutate(clade_name = gsub(".*\\|", "", clade_name) %>%
-           str_replace("UNCLASSIFIED", "Unclassified")) %>%
-  pivot_longer(!clade_name, names_to = "sample_id", values_to = "relab") %>%
-  pivot_wider(names_from = "clade_name", values_from = "relab")
-
-p1 <- make_stacked_bar_chart(mpa, metadata)
-p2 <- make_alpha_div_plot(mpa, metadata)
-p3 <- make_beta_div_plot(mpa, metadata)
-p4 <- make_line_plots(mpa, metadata)
-p5 <- make_heatmap(mpa, metadata)
-
-p <- patchwork::wrap_plots(
-  p1,
-  p2,
-  p3,
-  nrow = 3
-) +
-  patchwork::plot_annotation(tag_levels = "A") +
-  patchwork::plot_layout(guides = "collect")
-
-out_dir <- "report/figures"
-
-if (!dir.exists(out_dir)) dir.create(out_dir, recursive = TRUE)
-
-filenames <- sprintf(
-  "%s/%s.png",
-  out_dir,
-  c("composition", "correlation", "heatmap")
-)
-
-ggsave(filenames[1], p, width = 12.5, height = 15)
-ggsave(filenames[2], p4, width = 10, height = 7.5)
-ggsave(filenames[3], p5, width = 7.5, height = 3.75, bg = "white")
+annotation <- data.frame(Producer = meta$producer, Source = meta$group, row.names = meta$sample_id)
+hm <- t(clr[, heat_species, drop = FALSE])
+rownames(hm) <- species_label(rownames(hm))
+png(file.path(out_dir, "figures", "heatmap.png"), width = 2400, height = 1500, res = 300)
+pheatmap::pheatmap(hm, show_colnames = FALSE, annotation_col = annotation,
+                   annotation_colors = list(Producer = producer_colors, Source = source_colors),
+                   color = colorspace::diverge_hcl(100, palette = "Blue-Red3"),
+                   clustering_distance_rows = "euclidean", clustering_distance_cols = "euclidean",
+                   clustering_method = "complete")
+dev.off()
+capture.output(sessionInfo(), file = file.path(out_dir, "sessionInfo.txt"))

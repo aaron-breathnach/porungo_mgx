@@ -1,41 +1,71 @@
 ---
-title: "Porungo cheese metagenomics"
-author: "Aaron Walsh"
-date: "`r Sys.Date()`"
+title: "Porungo cheese metagenomics: revised downstream analysis"
 output: html_document
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(echo = FALSE)
+tab <- function(x) read.delim(file.path("revised", "tables", paste0(x, ".tsv")), check.names = FALSE)
+res <- tab("statistical_comparison")
+r <- res[res$profile == "classified_only", ]
 ```
 
-# Preliminary analysis
+## Scope and processing
 
-## Methods
+The existing MetaPhlAn species profiles were analyzed without reprocessing reads. Six milk metagenomes were excluded from comparative analyses because their estimated unclassified fractions were at least 99%. The 12 retained cheese and whey samples were matched by producer. For ecology, unclassified reads and species absent from all retained samples were removed and classified species were renormalized to 100%. The original proportions, including unclassified reads, were retained for the composition chart and screening. These are relative, not absolute, microbial abundances.
 
-Reads were trimmed and quality filtered using [fastp](https://academic.oup.com/bioinformatics/article/34/17/i884/5093234) (v1.0.1). Species-level profiling was performed using [MetaPhlAn](https://www.nature.com/articles/s41587-023-01688-w) (v4.2.2). Diversity analysis was performed using the R packages [ape](https://cran.r-project.org/web/packages/ape/index.html) (v5.8.1) and [vegan](https://cran.r-project.org/web/packages/vegan/index.html) (v2.7.2).
+## Alpha diversity
 
-## Results
-
-All milk samples &ge;99% unclassified reads, which suggests that the microbial load of these samples was too low for accurate detection of species.
-
-The cheese and whey samples were dominated by five species: *L. delbrueckii*, *L. helveticus*, *L. lactis*, *S. infantarius*, and *S. thermophilus* (Figure 1A).
-Alpha diversity was higher in cheese samples (Figure 1B). However, alpha diversity was positively correlated between cheese and whey samples (&rho;=0.9) (Figure 1C).
-
-PCoA showed that samples clustered by producer rather than sample type (Figure 1D). Consistent with this, Bray-Curtis distances between cheese and whey samples from the same producer were closer than those between cheese and whey samples from different producers (Figure 1E). PERMANOVA indicated that differences between producers accounted for 83% of variance in the data (p=0.001).
-
-```{r figure_1, echo=FALSE, fig.cap="Figure 1."}
-knitr::include_graphics("figures/composition.png")
+```{r}
+knitr::kable(tab("shannon_individual"), digits = 3, caption = "Shannon indices by sample.")
+knitr::kable(tab("shannon_summary"), digits = 3, caption = "Shannon median and quartiles.")
 ```
 
-Figure 2 below is a heatmap showing all species detected in cheese and whey samples at >1%.
+The producer-matched, two-sided Wilcoxon test gave V = `r r$wilcoxon_V`, p = `r signif(r$wilcoxon_p, 4)`; cheese Shannon diversity was higher in `r r$cheese_higher_pairs` of six pairs. Producer-matched Spearman rho was `r round(r$shannon_spearman_rho, 3)` (two-sided exhaustive permutation p = `r signif(r$shannon_spearman_p, 4)`). These small-sample results do not establish an alpha-diversity difference.
 
-```{r figure_2, echo=FALSE, fig.cap="Figure 2."}
-knitr::include_graphics("figures/heatmap.png")
+## Community composition
+
+Bray-Curtis PCoA and marginal PERMANOVA used classified profiles. Producer R² was `r round(r$producer_R2, 3)` and sample-type R² was `r round(r$group_R2, 3)`; the sample-type p-value from all 64 within-producer arrangements was `r signif(r$group_p_within_producer, 4)`. Producer p-values from this restricted model are not interpretable. A separate exact matching test, fixing cheese and reassigning whey among producers, found a sum of squared matched distances of `r round(r$producer_matching_sum_squares, 4)`; `r signif(r$producer_matching_p, 4)` of 720 assignments had a value no larger than observed. This is a matching test, not the PERMANOVA producer p-value.
+
+Pairwise distance distributions are descriptive, not independent observations. A spatial-median dispersion diagnostic is exploratory: Bray-Curtis produced negative squared distances in the principal-coordinate representation, which vegan set to zero. Its ordinary ANOVA ignores pairing and is not confirmatory; six pairs give limited diagnostic power.
+
+```{r, fig.cap="Figure 1. Original relative abundances and revised ecological analysis: (A) species composition with unclassified reads; (B) matched Shannon indices; (C) matched Shannon correlation; (D) Bray-Curtis PCoA; (E) descriptive within- and between-producer distances.", out.width="100%"}
+knitr::include_graphics("revised/figures/composition.png")
 ```
 
-The microbial composition of cheese and whey samples were highly similar. Strong positive correlations were observed for 3/5 dominant species: *L. delbrueckii* (&rho;=0.81); *L. lactis* (&rho;=0.9); and *S. infantarius* (&rho;=0.88) (Figure 3).
+## CLR heatmap and species correlations
 
-```{r figure_3, echo=FALSE, fig.cap="Figure 3."}
-knitr::include_graphics("figures/correlation.png")
+For CLR, zeros were replaced by 0.01 percentage points before taking logs and subtracting the per-sample mean log across all retained classified species. This fixed small value enables logarithms but is not a detection limit. The heatmap selects species exceeding 0.01% in more than 25% of the 12 samples and clusters both axes using Euclidean distance and complete linkage. Producer and source annotations are retained.
+
+```{r, fig.cap="Figure 2. CLR-transformed classified species heatmap.", out.width="100%"}
+knitr::include_graphics("revised/figures/heatmap.png")
 ```
+
+Dominant species exceeded 1% in more than 10% of retained samples. Producer-matched Spearman correlations are exploratory, with two-sided exact permutation p-values and no multiple-testing correction. Results depend on zero replacement; alternatives of 0.001 and 0.1 percentage points are shown below.
+
+```{r}
+knitr::kable(tab("species_correlations_sensitivity"), digits = 3)
+```
+
+```{r, fig.cap="Figure 3. Matched CLR values for dominant species; no regression lines are fitted.", out.width="100%"}
+knitr::include_graphics("revised/figures/correlation.png")
+```
+
+## Species of potential food-safety relevance
+
+The CZ ID 2024 list was matched by species name, excluding *Saccharomyces cerevisiae*. A nonzero original MetaPhlAn estimate is a detection; no additional threshold was imposed. These are taxonomic DNA detections and do not establish viability, virulence, pathogenicity of a strain, or food-safety risk. Non-detection does not establish absence.
+
+```{r}
+knitr::kable(tab("food_safety_positive_detections"), digits = 4,
+             caption = "Positive detections and original estimated relative abundances (%).")
+```
+
+```{r, fig.cap="Figure 4. Number of cheese and whey samples in which each species was detected.", out.width="100%"}
+knitr::include_graphics("revised/figures/all_detected_species.png")
+```
+
+```{r, fig.cap="Figure 5. Detection of listed taxa across all 12 retained samples.", out.width="100%"}
+knitr::include_graphics("revised/figures/pathogenic_species.png")
+```
+
+See `ANALYSIS_REVISION_REPORT.md` for the audit, software provenance, reproducibility instructions, interpretation, and limitations; complete machine-readable results and session information are in `report/revised/`.

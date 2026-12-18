@@ -1,0 +1,9 @@
+sample_id	group	producer	species	estimated_relative_abundance_percent
+Q1	Cheese	P1	Enterococcus gallinarum	0.0797812094704565
+Q1	Cheese	P1	Klebsiella pneumoniae	0.0550479993113087
+Q1	Cheese	P1	Staphylococcus aureus	0.0073673391963419
+Q2	Cheese	P2	Klebsiella pneumoniae	0.0107191320264397
+Q3	Cheese	P3	Staphylococcus aureus	1.04711106661327
+Q3	Cheese	P3	Bacillus cereus	0.022544874644046
+Q3	Cheese	P3	Escherichia coli	0.0172443310556432
+Q4	Cheese	P4	Enterococcus faecalis	0.0173966174101022
