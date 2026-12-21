@@ -1,6 +1,6 @@
 # Downstream analysis revision
 
-This log records the original revision and the subsequent removal of the CLR species correlations and heatmap. Current results and figures are in `report/revised/`.
+This log records the revised downstream analysis and restoration of the species-level correlation and heatmap figures using original MetaPhlAn relative abundances rather than CLR-transformed values. Current results and figures are in `report/revised/`.
 
 ## Audit findings
 
@@ -18,7 +18,9 @@ Shannon diversity uses `vegan::diversity`; groups are paired by producer. The Wi
 
 Bray-Curtis distances and `ape::pcoa` use the classified profiles. Marginal `vegan::adonis2` fits producer + sample type. All 63 nonidentity within-producer swaps are supplied to vegan, which includes the observed arrangement, giving 64 arrangements for the sample-type test. A second model uses 9,999 seeded permutations within sample type for the producer test. This assumes within-type exchangeability and does not preserve producer pairs. The group p-value from this second model and producer p-value from the first are not interpreted. Independently, the matching test fixes six cheese profiles, enumerates all 720 assignments of whey profiles, and computes the fraction whose sum of six squared matched Bray-Curtis distances is no greater than observed. This supplementary test assesses a different null hypothesis. Pairwise distances are descriptive.
 
-The previously revised CLR species correlations and CLR heatmap, including their output tables, were subsequently removed from the current analysis.
+The restored species-level figures are implemented separately in `src/species_abundance_analysis.R` so they do not overwrite the composition, diversity, PERMANOVA or food-safety outputs. They use the original MetaPhlAn percentages for the 12 cheese and whey samples, exclude milk and `Unclassified`, and do not renormalize the remaining taxa. Selection is recalculated on those 12 samples using the original strict thresholds: >1% abundance in >10% of samples for correlations, and >0.01% in >25% for the heatmap. The heatmap keeps the original pheatmap palette, sample annotations and hierarchical clustering, with legend ticks labeled in relative abundance percent. Its plotted matrix is exported to `report/revised/tables/species_abundance_heatmap.tsv`.
+
+For each selected species, the correlation figure compares original cheese and whey percentages across the six producer-matched pairs. Spearman rho uses average ranks for ties; two-sided exact p-values enumerate all 720 assignments of whey samples to cheese samples. Undefined correlations are reported as `NA`; p-values are adjusted across selected species using Benjamini-Hochberg. The table is `report/revised/tables/species_correlations.tsv`. These correlations are exploratory: six pairs provide little power, and relative abundances are compositional, so correlations do not establish species-level association or causation.
 
 Screening uses exact species-name matches against the supplied CZ ID list, excludes *Saccharomyces cerevisiae*, and defines detection as an original estimate >0, without another cutoff. All 12 retained samples appear in the tile grid. Eight positive sample-species detections across six listed species were found, all in Q1-Q4; the complete original percentages are exported. These are taxonomic DNA detections, not evidence of viability, virulence, pathogenicity of a particular strain, or food-safety risk. Non-detection is not proof of absence.
 
@@ -52,15 +54,18 @@ All current PNGs are in `report/revised/figures/`; the old `report/figures/` dir
 1. `composition.png`: original stacked percentages including unclassified; matched Shannon box/points and matched Shannon scatter; classified Bray-Curtis PCoA with corrected second axis; descriptive distances.
 2. `all_detected_species.png`: number of samples with nonzero original species estimates, by source.
 3. `pathogenic_species.png`: CZ ID-list species detections across all 12 samples, labeled Detected/Not detected and annotated with rounded original percentages.
+4. `heatmap.png`: original relative-abundance percentages for the selected 12-sample species matrix, with unclassified excluded but no renormalization.
+5. `correlation.png`: original relative-abundance percentages for the six producer-matched cheese/whey pairs, with Spearman coefficients in each facet.
 
 ## Software and reproducibility
 
-Execution used R 4.5.2, vegan 2.7-2, ape 5.8-1, permute 0.9-8, ggplot2 4.0.1, dplyr 1.1.4, tidyr 1.3.1, patchwork 1.3.2, and RColorBrewer 1.1-3. Full `sessionInfo()` outputs are in `report/revised/`. The report used rmarkdown 2.30 and knitr 1.50. Fastp and MetaPhlAn versions above are original-report claims, not independently verified executions.
+Execution used R 4.5.2, vegan 2.7-2, ape 5.8-1, permute 0.9-8, ggplot2 4.0.1, dplyr 1.1.4, tidyr 1.3.1, patchwork 1.3.2, RColorBrewer 1.1-3, tidyverse 2.0.0, ggtext 0.1.2, pheatmap 1.0.13, colorspace 2.1-2, ggplotify 0.1.3 and wesanderson 0.3.7. Separate session information is recorded for the species abundance analysis. The report used rmarkdown 2.30 and knitr 1.50. Fastp and MetaPhlAn versions above are original-report claims, not independently verified executions.
 
 From the repository root, with the listed R packages installed and `Rscript` on PATH:
 
 ```text
 Rscript src/compositional_analysis.R
+Rscript src/species_abundance_analysis.R
 Rscript src/viz_all_detected_species.R
 Rscript src/validate_revision.R
 Rscript -e "rmarkdown::render('report/report.Rmd', output_file='analysis_report.html', output_dir='report/revised')"
@@ -70,4 +75,4 @@ Rendering also requires Pandoc; when installed with RStudio but not on PATH, set
 
 ## Validation and limitations
 
-Both analysis scripts and the validation script were executed successfully. Validation independently recomputed the 64 sample-type test statistics from the Gower-centered distance matrix and model projections, checked the producer p-value, 720 matching statistics, sample alignment, totals, Shannon indices, exact pathogen matches and all three image files. Figures were visually inspected, and the updated R Markdown report was rendered with the available RStudio Pandoc. The dispersion warning above remains. The analysis uses only six paired producers, relative profiles, unverified upstream software-version claims and list-dependent taxonomic names; compositional effects, uncertain detection, and potentially influential observations limit inference. The non-Euclidean dispersion diagnostic and pairing should be considered when interpreting PERMANOVA. Original input files were not modified.
+The downstream analysis, restored species abundance analysis and validation scripts were executed successfully. Validation independently recomputed the 64 sample-type test statistics from the Gower-centered distance matrix and model projections; checked the producer p-value, 720 matching statistics, sample alignment, totals, Shannon indices, exact pathogen matches, exact species correlations, BH adjustments, unnormalized heatmap abundances and all five figures. The restored correlation and heatmap figures were inspected against their Git-history originals; layout and styling were retained while their data and heatmap scale now represent original relative abundances. The updated R Markdown report was rendered with the available RStudio Pandoc. The dispersion warning above remains. The analysis uses only six paired producers, relative profiles, unverified upstream software-version claims and list-dependent taxonomic names; compositional effects, uncertain detection, and potentially influential observations limit inference. The non-Euclidean dispersion diagnostic and pairing should be considered when interpreting PERMANOVA. Original input files were not modified.

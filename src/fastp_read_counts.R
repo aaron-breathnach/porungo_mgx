@@ -14,4 +14,5 @@ counts <- do.call(rbind, lapply(files, function(file) {
              fastp_version = version, before_filtering_total_reads = before,
              after_filtering_total_reads = after)
 }))
+
 write.table(counts, file.path("data", "read_counts.tsv"), sep = "\t", row.names = FALSE, quote = FALSE)

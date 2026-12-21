@@ -26,6 +26,7 @@ Run from the repository root:
 
 ```text
 Rscript src/compositional_analysis.R
+Rscript src/species_abundance_analysis.R
 Rscript src/viz_all_detected_species.R
 Rscript src/validate_revision.R
 Rscript -e "rmarkdown::render('report/report.Rmd', output_file='analysis_report.html', output_dir='report/revised')"
@@ -33,6 +34,6 @@ Rscript -e "rmarkdown::render('report/report.Rmd', output_file='analysis_report.
 
 Rendering requires Pandoc. If it is installed with RStudio but not on PATH, set `RSTUDIO_PANDOC` to its containing directory.
 
-Required packages and versions used in `report/revised/sessionInfo.txt`: vegan 2.7-2, ape 5.8-1, permute 0.9-8, ggplot2 4.0.1, dplyr 1.1.4, tidyr 1.3.1, patchwork 1.3.2 and RColorBrewer 1.1-3. Rendering also used rmarkdown 2.30 and knitr 1.50; the optional fastp script used jsonlite 2.0.0. The recorded R version is 4.5.2. See the session information files for transitive packages.
+Required packages and versions used in `report/revised/sessionInfo.txt`: vegan 2.7-2, ape 5.8-1, permute 0.9-8, ggplot2 4.0.1, dplyr 1.1.4, tidyr 1.3.1, patchwork 1.3.2 and RColorBrewer 1.1-3. The species abundance figures additionally use tidyverse 2.0.0, ggtext 0.1.2, pheatmap 1.0.13, colorspace 2.1-2 and ggplotify 0.1.3. The current composition plot also uses wesanderson 0.3.7. Rendering used rmarkdown 2.30 and knitr 1.50; the optional fastp script used jsonlite 2.0.0. The recorded R version is 4.5.2. See the session information files for transitive packages.
 
-Figures, TSV tables, session information and the rendered report are written under `report/revised/`. See `docs/analysis_revision_log.md` for the audit, statistical choices and limitations. Pathogen-list hits are taxonomic DNA detections, not evidence of viability, virulence or food-safety risk.
+`src/species_abundance_analysis.R` independently writes the restored `correlation.png` and `heatmap.png` figures, the exact-permutation `species_correlations.tsv` table, the plotted `species_abundance_heatmap.tsv` matrix, and `sessionInfo_species_abundance.txt` under `report/revised/`. It uses original MetaPhlAn percentages for the 12 cheese and whey samples, excludes unclassified abundance without renormalizing, and does not change the other analysis outputs. See `docs/analysis_revision_log.md` for the audit, statistical choices and limitations. The species correlations are exploratory because there are only six pairs and the measurements are compositional. Pathogen-list hits are taxonomic DNA detections, not evidence of viability, virulence or food-safety risk.

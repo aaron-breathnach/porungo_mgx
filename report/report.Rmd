@@ -5,19 +5,23 @@ output: html_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE)
+
 tab <- function(x) read.delim(file.path("revised", "tables", paste0(x, ".tsv")), check.names = FALSE)
 res <- tab("statistical_comparison")
 r <- res[res$profile == "classified_only", ]
+species_correlations <- tab("species_correlations")
+species_abundance_heatmap <- tab("species_abundance_heatmap")
 ```
 
 ## Scope and processing
 
-The existing MetaPhlAn species profiles were analyzed without reprocessing reads. Six milk metagenomes were excluded from comparative analyses because their estimated unclassified fractions were at least 99%. The 12 retained cheese and whey samples were matched by producer. For ecology, unclassified reads and species absent from all retained samples were removed and classified species were renormalized to 100%. The original proportions, including unclassified reads, were retained for the composition chart and screening. These are relative, not absolute, microbial abundances.
+The existing MetaPhlAn species profiles were analyzed without reprocessing reads. Six milk metagenomes were excluded from comparative analyses because their estimated unclassified fractions were at least 99%. The 12 retained cheese and whey samples were matched by producer. For diversity and Bray-Curtis analyses, unclassified reads and species absent from all retained samples were removed and classified species were renormalized to 100%. The original proportions, including unclassified reads, were retained for the composition chart and screening. The restored species abundance heatmap and correlations use the original percentages for the 12 retained samples, excluding unclassified without renormalizing. These are relative, not absolute, microbial abundances.
 
 ## Alpha diversity
 
 ```{r}
 knitr::kable(tab("shannon_individual"), digits = 3, caption = "Shannon indices by sample.")
+
 knitr::kable(tab("shannon_summary"), digits = 3, caption = "Shannon median and quartiles.")
 ```
 
@@ -50,6 +54,27 @@ knitr::include_graphics("revised/figures/all_detected_species.png")
 
 ```{r, fig.cap="Figure 3. Detection of listed taxa across all 12 retained samples. Numbers are original estimated relative abundances (%) rounded to two decimal places; a detected value may round to 0.00.", out.width="100%"}
 knitr::include_graphics("revised/figures/pathogenic_species.png")
+```
+
+## Species-level abundance patterns
+
+The restored heatmap and species correlations use original MetaPhlAn relative abundance percentages for the 12 cheese and whey samples. Milk and the unclassified category are excluded, but the remaining abundances are not renormalized. The heatmap selects species with abundance >0.01% in more than 25% of these samples; the correlations select species with abundance >1% in more than 10%.
+
+```{r, fig.cap="Figure 4. Hierarchically clustered original relative abundances (%) for selected species across the 12 cheese and whey samples. Unclassified abundance is excluded without renormalizing; the sample annotations show source and producer.", out.width="100%"}
+knitr::include_graphics("revised/figures/heatmap.png")
+```
+
+The plotted abundance matrix is available in `report/revised/tables/species_abundance_heatmap.tsv`.
+
+For each selected species, Spearman correlation uses the six producer-matched pairs. Two-sided p-values are calculated by enumerating all 720 assignments of whey samples to cheese samples, with tied ranks retained; Benjamini-Hochberg adjusted p-values are reported. Correlations are undefined when either profile has no variation. These results are exploratory given the six-pair sample size and the compositional nature of relative abundance data.
+
+```{r}
+knitr::kable(species_correlations, digits = 4,
+             caption = "Species-level relative-abundance correlations and exact permutation p-values.")
+```
+
+```{r, fig.cap="Figure 5. Producer-matched cheese and whey relative abundances (%) for selected species. Facets display Spearman coefficients; correlation tests are exploratory.", out.width="100%"}
+knitr::include_graphics("revised/figures/correlation.png")
 ```
 
 See `docs/analysis_revision_log.md` for the audit and limitations; complete machine-readable results and session information are in `report/revised/`.

@@ -1,5 +1,6 @@
 source("src/analysis_common.R")
 library(vegan)
+
 inputs <- read_inputs()
 meta <- inputs$meta
 x <- inputs$classified
@@ -40,6 +41,7 @@ permuted_f <- apply(swaps, 1, function(bits) {
 independent_p <- mean(permuted_f >= observed_f - 1e-10)
 stopifnot(abs(independent_p - revised$group_p_within_producer) < 1e-12,
           abs(ss_group / trace(gower) - revised$group_R2) < 1e-12)
+
 permanova <- read_result("permanova_marginal")
 producer_p <- permanova$`Pr(>F)`[permanova$term == "producer"]
 group_p <- permanova$`Pr(>F)`[permanova$term == "group"]
@@ -47,6 +49,7 @@ stopifnot(length(producer_p) == 1, !is.na(producer_p), producer_p >= 0, producer
           producer_p == revised$producer_p_blocks,
           length(group_p) == 1, !is.na(group_p), abs(group_p - independent_p) < 1e-12,
           all(permanova$p_interpretable[permanova$term %in% c("producer", "group")]))
+
 matching <- read_result("producer_matching_permutations")
 observed <- sum(vapply(producers, function(p) {
   rows <- which(meta$producer == p)
@@ -69,6 +72,7 @@ stopifnot(nrow(matching) == 720,
 shannon <- read_result("shannon_individual")
 stopifnot(identical(shannon$sample_id, meta$sample_id),
           max(abs(shannon$shannon - diversity(x))) < 1e-12)
+
 detections <- read_result("food_safety_positive_detections")
 pos <- which(inputs$original12[, colnames(inputs$original12) != "Unclassified", drop = FALSE] > 0, arr.ind = TRUE)
 species <- inputs$original12[, colnames(inputs$original12) != "Unclassified", drop = FALSE]
@@ -81,7 +85,52 @@ key <- function(d) paste(d$sample_id, d$species, sep = "|")
 stopifnot(setequal(key(detections), key(expected)), nrow(detections) == nrow(expected),
           max(abs(detections$estimated_relative_abundance_percent -
                     expected$abundance[match(key(detections), key(expected))])) < 1e-12)
+
+correlation_species <- names(which(colSums(species > 1) > 0.1 * nrow(species)))
+heatmap_species <- names(which(colSums(species > 0.01) > 0.25 * nrow(species)))
+species_correlations <- read_result("species_correlations")
+species_abundance_heatmap <- read_result("species_abundance_heatmap")
+all_permutations <- function(x) {
+  if (length(x) == 1) return(matrix(x, nrow = 1))
+  do.call(rbind, lapply(seq_along(x), function(i) cbind(x[i], all_permutations(x[-i]))))
+}
+species_assignments <- all_permutations(seq_len(6))
+expected_correlations <- lapply(sort(correlation_species), function(taxon) {
+  q <- species[cheese, taxon]
+  w <- species[whey, taxon]
+  if (length(unique(q)) < 2 || length(unique(w)) < 2) {
+    return(data.frame(species = species_label(taxon), rho = NA_real_, p_value = NA_real_))
+  }
+  rho <- cor(q, w, method = "spearman")
+  permuted <- apply(species_assignments, 1, function(a) cor(q, w[a], method = "spearman"))
+  data.frame(species = species_label(taxon), rho = rho,
+             p_value = mean(abs(permuted) >= abs(rho) - 1e-12))
+}) %>% bind_rows()
+same_numeric <- function(actual, expected) {
+  all((is.na(actual) & is.na(expected)) |
+        (is.finite(actual) & is.finite(expected) & abs(actual - expected) < 1e-12))
+}
+species_correlations <- species_correlations[
+  match(expected_correlations$species, species_correlations$species), ]
+expected_adjusted <- p.adjust(expected_correlations$p_value, method = "BH")
+heatmap_matrix <- t(species[, sort(heatmap_species), drop = FALSE])
+species_abundance_heatmap <- species_abundance_heatmap[
+  match(species_label(rownames(heatmap_matrix)), species_abundance_heatmap$species), ]
+stopifnot(
+  nrow(species_correlations) == length(correlation_species),
+  identical(species_correlations$species, expected_correlations$species),
+  all(species_correlations$n_pairs == 6),
+  all(species_correlations$n_permutations == 720),
+  same_numeric(species_correlations$rho, expected_correlations$rho),
+  same_numeric(species_correlations$p_value, expected_correlations$p_value),
+  same_numeric(species_correlations$p_adjusted, expected_adjusted),
+  nrow(species_abundance_heatmap) == length(heatmap_species),
+  identical(names(species_abundance_heatmap)[-1], meta$sample_id),
+  max(abs(as.matrix(species_abundance_heatmap[, meta$sample_id]) - heatmap_matrix)) < 1e-12
+)
+
 figures <- file.path(out_dir, "figures",
-                     paste0(c("composition", "all_detected_species", "pathogenic_species"), ".png"))
+                     paste0(c("composition", "all_detected_species", "pathogenic_species",
+                              "correlation", "heatmap"), ".png"))
 stopifnot(all(file.exists(figures)), all(file.info(figures)$size > 10000))
-cat("Validation passed: alignment, totals, producer p-value, exhaustive group test, matching, detections, and three figures.\n")
+cat("Validation passed: existing analyses, exact species correlations, raw abundance heatmap, detections, and five figures.\n")
